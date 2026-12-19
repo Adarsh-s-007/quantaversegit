@@ -8,10 +8,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUp,
+  BookOpen,
   Eye,
   PanelRightClose,
   ScanLine,
@@ -21,12 +23,13 @@ import {
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  API_BASE,
   ApiError,
   fetchHealth,
   streamTutor,
   type HealthResponse,
+  type TutorSource,
 } from "@/lib/api";
+import { currentAccessToken } from "@/lib/auth";
 import { alertSnapshot, hush, say, setPose } from "@/lib/mascot";
 import { receiveTutorOpen } from "@/lib/tutor-bus";
 import {
@@ -53,6 +56,73 @@ import { cn } from "@/lib/utils";
 interface Message extends ChatTurn {
   streaming?: boolean;
   failed?: boolean;
+  /** The course passages the answer was grounded in, numbered as it cites them. */
+  sources?: TutorSource[];
+  /** The answer read the learner's own record. */
+  personalised?: boolean;
+}
+
+/**
+ * Where an answer came from.
+ *
+ * The tutor is told to cite the course by number — "[2]" — so each number is
+ * listed here with the lesson it stands for, as a link to that lesson. This is
+ * what makes the retrieval visible: a learner can go and read the page the
+ * answer is built on instead of taking the answer's word for it.
+ */
+/**
+ * The sources worth listing under an answer.
+ *
+ * The server retrieves a handful of passages and the answer usually cites some
+ * of them; listing the ones it never mentions makes the panel look like a
+ * search result rather than a reference list. So once an answer cites by
+ * number, only the cited ones are shown. One that cites nothing — the read-out
+ * on a server with no model, say — keeps the whole list, since every passage
+ * there was put in front of it.
+ */
+function cited(body: string, sources: TutorSource[]) {
+  const used = sources.filter((source) => body.includes(`[${source.n}]`));
+  return used.length ? used : sources;
+}
+
+function Sources({
+  sources,
+  personalised,
+}: {
+  sources: TutorSource[];
+  personalised?: boolean;
+}) {
+  if (!sources.length) return null;
+  return (
+    <div className="mt-2 space-y-1">
+      <p className="flex items-center gap-1.5 text-[11px] font-medium text-frost">
+        <BookOpen className="size-3 text-filament" aria-hidden />
+        {personalised ? "From the course, for your record" : "From the course"}
+      </p>
+      <ol className="space-y-1">
+        {sources.map((source) => (
+          <li key={source.id}>
+            <Link
+              href={source.url}
+              className="group flex items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-[12px] leading-snug transition-colors hover:bg-strata focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-filament"
+            >
+              <span className="shrink-0 font-mono text-[11px] text-filament tabular-nums">
+                [{source.n}]
+              </span>
+              <span className="min-w-0">
+                <span className="text-paper group-hover:underline">
+                  {source.title}
+                </span>
+                <span className="block text-[11px] text-frost">
+                  {source.place}
+                </span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 const ROUTE_LABEL: Record<string, string> = {
@@ -165,6 +235,13 @@ function Turn({
           {turn.code && <CodeDiff code={turn.code} />}
         </div>
 
+        {isTutor && !turn.streaming && turn.sources && (
+          <Sources
+            sources={cited(turn.body, turn.sources)}
+            personalised={turn.personalised}
+          />
+        )}
+
         {turn.looking && (
           <span className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.1em] text-frost uppercase">
             <ScanLine className="size-3 text-filament" />
@@ -226,10 +303,6 @@ export function TutorSidebar() {
     challengeSlug: null,
   });
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  /* Whether the probe has answered yet. Until it has, the panel does not know
-     the service is missing — and showing "offline" for the second it took to
-     find out told people to start an API that was already running. */
-  const [probed, setProbed] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -258,10 +331,7 @@ export function TutorSidebar() {
     const controller = new AbortController();
     fetchHealth(controller.signal)
       .then(setHealth)
-      .catch(() => setHealth(null))
-      .finally(() => {
-        if (!controller.signal.aborted) setProbed(true);
-      });
+      .catch(() => setHealth(null));
     return () => controller.abort();
   }, [open, health]);
 
@@ -323,6 +393,10 @@ export function TutorSidebar() {
       abort.current = controller;
 
       try {
+        /* Signed in, the tutor reads the learner's own record — what they have
+           finished, where they are weakest, which lab has not passed — and
+           plans from it. Signed out it still answers, from the course alone. */
+        const token = await currentAccessToken();
         await streamTutor(
           {
             prompt: text,
@@ -330,6 +404,7 @@ export function TutorSidebar() {
             lesson_id: circuit.lessonId,
             challenge_slug: circuit.challengeSlug ?? null,
             history,
+            page: pathname,
           },
           {
             onMeta: (meta) =>
@@ -338,6 +413,8 @@ export function TutorSidebar() {
                 looking: meta.looking?.reading
                   ? `${meta.looking.qubits} qubits · ${meta.looking.reading}`
                   : `${meta.live && meta.model ? meta.model : "local read-out"} · no circuit open`,
+                sources: meta.sources ?? [],
+                personalised: meta.personalised,
               })),
             onDelta: (chunk) => {
               /* Accumulated out here, not inside the updater. A `setState`
@@ -362,6 +439,7 @@ export function TutorSidebar() {
             },
           },
           controller.signal,
+          token,
         );
         patch((message) => ({ ...message, streaming: false }));
       } catch (error) {
@@ -390,7 +468,14 @@ export function TutorSidebar() {
         window.setTimeout(hush, 9000);
       }
     },
-    [busy, circuit.ir, circuit.lessonId, circuit.challengeSlug, messages],
+    [
+      busy,
+      circuit.ir,
+      circuit.lessonId,
+      circuit.challengeSlug,
+      messages,
+      pathname,
+    ],
   );
 
   /* The open handler is registered once, so it reads these through a ref:
@@ -425,13 +510,6 @@ export function TutorSidebar() {
   );
   const suggestions = hasCircuit ? CIRCUIT_SUGGESTIONS : TUTOR_SUGGESTIONS;
   const live = health?.tutor?.live;
-  const status = !health
-    ? probed
-      ? "offline · start the API"
-      : "connecting…"
-    : live
-      ? `${health.tutor.model} · streaming`
-      : "local read-out · Qiskit";
 
   return (
     <>
@@ -483,14 +561,6 @@ export function TutorSidebar() {
               </span>
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-semibold">Tutor</p>
-                <p
-                  className={cn(
-                    "truncate font-mono text-[11px] tracking-[0.14em] uppercase",
-                    health ? "text-filament" : "text-frost",
-                  )}
-                >
-                  {status}
-                </p>
               </div>
               <button
                 type="button"
@@ -606,15 +676,6 @@ export function TutorSidebar() {
                   </button>
                 )}
               </form>
-              <p className="mt-2 font-mono text-[11px] leading-relaxed text-frost">
-                {health
-                  ? live
-                    ? "Explanations are generated. Verify anything you plan to submit."
-                    : "No model key on the server, so answers are computed from your circuit."
-                  : probed
-                    ? `No tutor service at ${API_BASE}. The sandbox still works without it.`
-                    : "Looking for the tutor service…"}
-              </p>
             </div>
           </motion.aside>
         )}

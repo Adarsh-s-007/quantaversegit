@@ -26,6 +26,7 @@ from app.models.api import HealthResponse
 from app.models.circuit_ir import MAX_QUBITS, SUPPORTED_GATES
 from app.services.adapters.base import AdapterError
 from app.services.adapters.factory import available_backends, probe_backends
+from app.services.rag import course_index
 
 settings = get_settings()
 
@@ -151,6 +152,9 @@ async def health() -> HealthResponse:
             "live": settings.tutor_live,
             "model": settings.openai_model if settings.tutor_live else None,
             "fallback": "deterministic circuit read-out",
+            # How many course passages the tutor and the learning path can
+            # retrieve from. Zero means the corpus file did not ship.
+            "retrieval_passages": len(course_index().passages),
         },
         accounts={
             "database": settings.database_kind,

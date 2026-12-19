@@ -9,6 +9,10 @@ class SkillAxis:
     label: str
     short: str
     cohort: int
+    #: What the axis is about, in the course's own words. The learning path
+    #: retrieves against this when the axis is the learner's weakest, so it
+    #: names concepts the lessons actually use rather than describing the axis.
+    topics: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,14 +65,62 @@ class Module:
 
 
 SKILL_AXES: tuple[SkillAxis, ...] = (
-    SkillAxis("superposition", "Superposition", "SUP", 71),
-    SkillAxis("entanglement", "Entanglement", "ENT", 55),
-    SkillAxis("gate-algebra", "Gate algebra", "GAT", 62),
-    SkillAxis("circuit-design", "Circuit design", "CIR", 58),
-    SkillAxis("measurement", "Measurement", "MEA", 69),
-    SkillAxis("algorithms", "Algorithms", "ALG", 44),
-    SkillAxis("qiskit-code", "Qiskit code", "QIS", 48),
-    SkillAxis("complexity", "Complexity", "CPX", 39),
+    SkillAxis(
+        "superposition",
+        "Superposition",
+        "SUP",
+        71,
+        "superposition amplitudes Hadamard |+⟩ |−⟩ equal superposition Bloch sphere equator",
+    ),
+    SkillAxis(
+        "entanglement",
+        "Entanglement",
+        "ENT",
+        55,
+        "entanglement Bell pair CNOT correlation product state purity singlet GHZ",
+    ),
+    SkillAxis(
+        "gate-algebra",
+        "Gate algebra",
+        "GAT",
+        62,
+        "single-qubit gates Pauli X Y Z S T rotation Bloch sphere unitary matrix phase",
+    ),
+    SkillAxis(
+        "circuit-design",
+        "Circuit design",
+        "CIR",
+        58,
+        "circuit design gate order control target wires depth reading a circuit",
+    ),
+    SkillAxis(
+        "measurement",
+        "Measurement",
+        "MEA",
+        69,
+        "measurement Born rule probability shot noise collapse histogram basis",
+    ),
+    SkillAxis(
+        "algorithms",
+        "Algorithms",
+        "ALG",
+        44,
+        "quantum algorithm oracle query phase kickback interference amplitude amplification",
+    ),
+    SkillAxis(
+        "qiskit-code",
+        "Qiskit code",
+        "QIS",
+        48,
+        "Qiskit QuantumCircuit code transpiler statevector simulator backend",
+    ),
+    SkillAxis(
+        "complexity",
+        "Complexity",
+        "CPX",
+        39,
+        "speedup query complexity classical cost period finding factoring scaling",
+    ),
 )
 
 # --- where a newcomer starts -------------------------------------------------

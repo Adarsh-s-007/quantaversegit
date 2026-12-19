@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "notes": "node scripts/notes/build.mjs"
+    "notes": "node scripts/notes/build.mjs",
+    "corpus": "node scripts/build-corpus.mjs",
+    "corpus:check": "node scripts/build-corpus.mjs --check"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

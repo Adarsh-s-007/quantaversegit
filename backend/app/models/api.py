@@ -122,6 +122,9 @@ class TutorRequest(BaseModel):
         validation_alias=AliasChoices("challenge_slug", "challengeSlug", "challenge"),
     )
     history: list[TutorMessage] = Field(default_factory=list, max_length=12)
+    #: The site path the learner is on, e.g. /curriculum/quantum-entanglement,
+    #: so retrieval leans towards the module or algorithm they are reading.
+    page: str | None = Field(default=None, max_length=200)
     backend: str = "qiskit"
 
 

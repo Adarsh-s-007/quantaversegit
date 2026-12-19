@@ -8,12 +8,18 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from app.api.deps import DatabaseSession, OptionalUser
 from app.core.config import get_settings
+from app.db.models import User
 from app.models.api import TutorRequest
+from app.services import own_modules, rag
+from app.services.progress import build_snapshot
 from app.services.tutor import (
+    TutorContext,
     build_messages,
     circuit_digest,
     classify,
+    gather,
     offline_answer,
     tutor_meta,
 )
@@ -45,7 +51,40 @@ async def _stream_offline(text: str, reason: str | None = None) -> AsyncIterator
     yield _event({"type": "done", "source": "offline", "reason": reason})
 
 
-async def _stream_openai(request: TutorRequest) -> AsyncIterator[str]:
+def _ground(request: TutorRequest, session: DatabaseSession, user: User | None) -> TutorContext:
+    """
+    The course passages and the learner's record an answer is built on.
+
+    Done before the response starts streaming: the database session belongs to
+    the request, and nothing inside the stream may depend on it still being open.
+    A failure here costs the grounding, never the answer.
+    """
+    snapshot = None
+    extra = None
+    if user is not None:
+        try:
+            snapshot = build_snapshot(session, user)
+            # Their professors' own modules: searchable only by those who can open them.
+            extra = own_modules.passages_for(session, user)
+        except Exception as error:  # a record we cannot read
+            logger.warning("tutor could not read the learner's record: %s", error)
+    try:
+        return gather(
+            request.prompt,
+            lesson_id=request.lesson_id,
+            challenge_slug=request.challenge_slug,
+            page=request.page,
+            history=[turn.model_dump() for turn in request.history],
+            snapshot=snapshot,
+            user=user,
+            extra=extra,
+        )
+    except Exception as error:  # retrieval must never break the tutor
+        logger.warning("tutor retrieval failed, answering ungrounded: %s", error)
+        return TutorContext()
+
+
+async def _stream_openai(request: TutorRequest, grounded: TutorContext) -> AsyncIterator[str]:
     settings = get_settings()
     messages = build_messages(
         request.prompt,
@@ -53,6 +92,7 @@ async def _stream_openai(request: TutorRequest) -> AsyncIterator[str]:
         request.lesson_id,
         [turn.model_dump() for turn in request.history],
         request.challenge_slug,
+        grounded,
     )
 
     try:
@@ -79,7 +119,11 @@ async def _stream_openai(request: TutorRequest) -> AsyncIterator[str]:
         )
         async for chunk in _stream_offline(
             offline_answer(
-                request.prompt, request.circuit, request.lesson_id, request.challenge_slug
+                request.prompt,
+                request.circuit,
+                request.lesson_id,
+                request.challenge_slug,
+                grounded,
             ),
             reason=f"model unavailable: {error}",
         ):
@@ -102,7 +146,11 @@ async def _stream_openai(request: TutorRequest) -> AsyncIterator[str]:
         if not produced:
             async for chunk in _stream_offline(
                 offline_answer(
-                request.prompt, request.circuit, request.lesson_id, request.challenge_slug
+                request.prompt,
+                request.circuit,
+                request.lesson_id,
+                request.challenge_slug,
+                grounded,
             ),
                 reason=f"stream broke: {error}",
             ):
@@ -114,8 +162,11 @@ async def _stream_openai(request: TutorRequest) -> AsyncIterator[str]:
 
 
 @router.post("/ask")
-async def ask(request: TutorRequest) -> StreamingResponse:
+async def ask(
+    request: TutorRequest, session: DatabaseSession, user: OptionalUser
+) -> StreamingResponse:
     settings = get_settings()
+    grounded = _ground(request, session, user)
 
     async def generator() -> AsyncIterator[str]:
         yield _event(
@@ -124,15 +175,22 @@ async def ask(request: TutorRequest) -> StreamingResponse:
                 "live": settings.tutor_live,
                 "model": settings.openai_model if settings.tutor_live else "local read-out",
                 "looking": tutor_meta(request.circuit, request.lesson_id),
+                # What the answer is grounded in, numbered as the answer cites it.
+                "sources": grounded.sources(),
+                "personalised": grounded.brief is not None,
             }
         )
         if settings.tutor_live:
-            async for chunk in _stream_openai(request):
+            async for chunk in _stream_openai(request, grounded):
                 yield chunk
         else:
             async for chunk in _stream_offline(
                 offline_answer(
-                request.prompt, request.circuit, request.lesson_id, request.challenge_slug
+                request.prompt,
+                request.circuit,
+                request.lesson_id,
+                request.challenge_slug,
+                grounded,
             ),
                 reason="OPENAI_API_KEY is not set on the server",
             ):
@@ -144,15 +202,42 @@ async def ask(request: TutorRequest) -> StreamingResponse:
 
 
 @router.post("/explain")
-async def explain(request: TutorRequest) -> dict[str, Any]:
+async def explain(
+    request: TutorRequest, session: DatabaseSession, user: OptionalUser
+) -> dict[str, Any]:
+    grounded = _ground(request, session, user)
     return {
         "reading": classify(request.circuit) if request.circuit else None,
         "digest": circuit_digest(request.circuit),
         "answer": offline_answer(
-                request.prompt, request.circuit, request.lesson_id, request.challenge_slug
-            ),
+            request.prompt, request.circuit, request.lesson_id, request.challenge_slug, grounded
+        ),
+        "sources": grounded.sources(),
+        "personalised": grounded.brief is not None,
         "live": get_settings().tutor_live,
         "looking": tutor_meta(request.circuit, request.lesson_id),
+    }
+
+
+@router.get("/retrieve")
+async def retrieve(q: str, k: int = 5, page: str | None = None) -> dict[str, Any]:
+    """
+    What the tutor would retrieve for a question, with scores.
+
+    For checking the retrieval over HTTP rather than by reading prompts: the
+    same index and the same options the tutor uses, without the model.
+    """
+    module, algorithm = rag.page_context(page)
+    hits = rag.search(
+        q[:500], k=max(1, min(k, 10)), prefer_module=module, prefer_algorithm=algorithm
+    )
+    return {
+        "query": q[:500],
+        "passages": len(rag.course_index().passages),
+        "hits": [
+            {**rag.source_card(number, hit.passage), "score": hit.score}
+            for number, hit in enumerate(hits, start=1)
+        ],
     }
 
 
@@ -170,4 +255,8 @@ async def status() -> dict[str, Any]:
         "configured_base_url": settings.openai_base_url or "default (OpenAI)",
         "has_key": bool(settings.openai_api_key),
         "fallback": "deterministic circuit read-out computed with Qiskit",
+        "retrieval": {
+            "method": "BM25 over the course's own lessons, labs and walkthroughs",
+            "passages": len(rag.course_index().passages),
+        },
     }

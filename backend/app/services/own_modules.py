@@ -18,6 +18,7 @@ from app.models.teaching import (
     OwnModuleView,
     Person,
 )
+from app.services import rag
 
 """
 A professor's own modules, as something students take.
@@ -270,6 +271,47 @@ def visible_to(session: Session, viewer: User) -> list[OwnModule]:
             .order_by(OwnModule.created_at, OwnModule.id)
         )
     )
+
+
+def passages_for(session: Session, viewer: User) -> list[rag.Passage]:
+    """
+    The lessons of every own module this viewer can take, as retrieval passages.
+
+    So a student's tutor can cite what their professor wrote as readily as the
+    course. Built per request from the modules `visible_to` allows — the
+    professor's own and their classes' — and never put in the shared index,
+    so nobody retrieves a module they could not open.
+    """
+    found: list[rag.Passage] = []
+    for module in visible_to(session, viewer):
+        content = content_of(module)
+        for index, lesson in enumerate(content.lessons):
+            body = _paragraphs(lesson.body)
+            quiz = [
+                f"Q: {question.prompt} A: {question.options[question.answer]}. "
+                f"{question.because or ''}".strip()
+                for question in lesson.quiz
+                if 0 <= question.answer < len(question.options)
+            ]
+            text = "\n".join(
+                [*body, *([f"Try it: {lesson.practice}"] if lesson.practice else []), *quiz]
+            )
+            if not (lesson.title or text):
+                continue
+            found.append(
+                rag.Passage(
+                    id=f"{module.slug}/lesson-{index + 1}",
+                    kind="lesson",
+                    title=lesson.title or f"Lesson {index + 1}",
+                    summary=lesson.summary or "",
+                    text=text,
+                    url=f"/curriculum/own/{module.slug}#lesson-{index + 1}",
+                    module=module.slug,
+                    lesson=index,
+                    heading=content.title,
+                )
+            )
+    return found
 
 
 def cards_for(session: Session, viewer: User) -> list[OwnModuleCard]:

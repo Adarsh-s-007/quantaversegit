@@ -278,9 +278,24 @@ export function gradeCircuit(
 /* Tutor: server-sent events                                           */
 /* ------------------------------------------------------------------ */
 
+/** A passage of the course an answer was grounded in, numbered as it cites it. */
+export interface TutorSource {
+  n: number;
+  id: string;
+  kind: "lesson" | "checkpoint" | "lab" | "algorithm";
+  title: string;
+  /** "Measurement & Probability, lesson 2" — where it lives on the site. */
+  place: string;
+  url: string;
+}
+
 export interface TutorMeta {
   live: boolean;
   model: string | null;
+  /** What the server retrieved for this question. Absent from an older API. */
+  sources?: TutorSource[];
+  /** The answer used the signed-in learner's own record. */
+  personalised?: boolean;
   /** Null when the learner has no circuit open. */
   looking: {
     lesson_id: string | null;
@@ -305,6 +320,8 @@ export interface TutorAsk {
   /** The graded lab on screen, so the answer is about that task. */
   challenge_slug?: string | null;
   history?: { role: "user" | "assistant"; content: string }[];
+  /** The page the question was asked on, so retrieval leans towards it. */
+  page?: string | null;
 }
 
 /**
@@ -317,6 +334,8 @@ export async function streamTutor(
   ask: TutorAsk,
   handlers: TutorHandlers,
   signal?: AbortSignal,
+  /** Signed in: lets the tutor read the learner's own record. Optional. */
+  token?: string | null,
 ) {
   let response: Response;
   try {
@@ -325,6 +344,7 @@ export async function streamTutor(
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(ask),
       signal,

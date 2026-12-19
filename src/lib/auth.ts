@@ -115,6 +115,25 @@ export interface ProgressStats {
   last_activity_at: string | null;
 }
 
+/**
+ * A lesson the learning path asks the learner to read, and why.
+ *
+ * Retrieved by the server from the course itself against the learner's own
+ * record — a lab that has not passed, a skill that lags — so the reason is
+ * always something they did, and the lesson whichever one answers it best.
+ */
+export interface PathStep {
+  module_slug: string;
+  module_title: string;
+  lesson_index: number;
+  title: string;
+  summary: string;
+  url: string;
+  reason: string;
+  /** Already marked complete: a re-read rather than something new. */
+  completed: boolean;
+}
+
 export interface UpNext {
   module_slug: string;
   ket: string;
@@ -124,6 +143,8 @@ export interface UpNext {
   lesson_index: number | null;
   challenge_slug: string | null;
   weakest_skill: string | null;
+  /** Empty until the record holds some evidence. Absent from an older API. */
+  review?: PathStep[];
 }
 
 export interface AttemptRecord {
@@ -273,6 +294,39 @@ export async function saveStartingPoint(mathLevel: number, codeLevel: number) {
     math_level: mathLevel,
     code_level: codeLevel,
   });
+}
+
+/** Seconds since the epoch at which an access token expires, or null. */
+function expiresAt(token: string): number | null {
+  try {
+    const part = token.split(".")[1];
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    const exp = (JSON.parse(json) as { exp?: unknown }).exp;
+    return typeof exp === "number" ? exp : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The access token, renewed first if it is about to lapse; null signed out.
+ *
+ * For requests where signing in is optional — the tutor answers either way,
+ * and only reads the learner's record if it can tell who is asking. A stale
+ * token there does not fail, it quietly makes the answer anonymous, so it is
+ * worth refreshing before the request rather than after a 401 that never
+ * comes. A refresh that fails leaves the request anonymous.
+ */
+export async function currentAccessToken(): Promise<string | null> {
+  const session = readSession();
+  if (!session) return null;
+  const exp = expiresAt(session.access_token);
+  if (exp === null || exp * 1000 - Date.now() > 60_000) return session.access_token;
+  try {
+    return (await refreshSession()).access_token;
+  } catch {
+    return null;
+  }
 }
 
 export async function authed<T>(

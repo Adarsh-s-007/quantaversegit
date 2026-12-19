@@ -117,6 +117,26 @@ class SkillGap(BaseModel):
     coverage: int
 
 
+class PathStep(BaseModel):
+    """
+    One lesson the learning path asks the learner to read, and why.
+
+    Retrieved from the course rather than looked up in a table: the reason is
+    the learner's own record — a lab that has not passed, a skill that lags —
+    and the lesson is whichever passage of the course best answers it.
+    """
+
+    module_slug: str
+    module_title: str
+    lesson_index: int
+    title: str
+    summary: str
+    url: str
+    reason: str
+    #: Already marked complete, so this is a re-read rather than something new.
+    completed: bool = False
+
+
 class UpNext(BaseModel):
     module_slug: str
     ket: str
@@ -131,6 +151,9 @@ class UpNext(BaseModel):
     gap: SkillGap | None = None
     # The other axes worth working on, weakest first, for the dashboard.
     weakest_axes: list[SkillGap] = Field(default_factory=list)
+    # The lessons to read alongside the module above, each with the part of
+    # the learner's record it answers. Empty for somebody with no record yet.
+    review: list[PathStep] = Field(default_factory=list)
 
 
 class ProgressResponse(BaseModel):

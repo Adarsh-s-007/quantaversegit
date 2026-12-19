@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Flame } from "lucide-react";
 
+import { ReadingList } from "@/components/curriculum/reading-list";
 import { BadgeShelf } from "@/components/dashboard/badge-shelf";
 import { CoherenceLog } from "@/components/dashboard/coherence-log";
 import { MasteryRing } from "@/components/dashboard/mastery-ring";
@@ -10,6 +11,7 @@ import { Reveal } from "@/components/site/reveal";
 import { TONE, moduleTone, type Tone } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 import { StreakWatcher } from "@/components/mascot/streak-watcher";
+import type { PathStep } from "@/lib/auth";
 import type { BadgeItem, Skill } from "@/lib/data";
 import type { ReactNode } from "react";
 
@@ -33,6 +35,8 @@ export interface DashboardModel {
     ket: string;
     title: string;
     detail: string;
+    /** The lessons the path retrieved for this learner's record. */
+    review?: PathStep[];
   } | null;
   skills: Skill[];
   badges: BadgeItem[];
@@ -138,6 +142,10 @@ export function DashboardShell({ model }: { model: DashboardModel }) {
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
             </span>
           </Link>
+        )}
+
+        {model.upNext?.review && model.upNext.review.length > 0 && (
+          <ReadingList steps={model.upNext.review} className="mt-4" />
         )}
 
         {/* Counted, not boxed: one rule and four columns. */}

@@ -157,6 +157,7 @@ function liveModel(data: DashboardResponse): DashboardModel {
               ? `. Your thinnest axis right now is ${data.up_next.weakest_skill.toLowerCase()}.`
               : "."
           }`,
+          review: data.up_next.review ?? [],
         }
       : null,
     skills: data.skills.map((skill) => ({

@@ -5,6 +5,7 @@ import { ArrowRight, Award, Flame, Loader2, Target, Zap } from "lucide-react";
 
 import { MODULES } from "@/lib/data";
 import { BadgeShelf } from "@/components/curriculum/badge-shelf";
+import { ReadingList } from "@/components/curriculum/reading-list";
 import { moduleXp, totalXp, useLiveProgress } from "@/lib/quest";
 import { TONE, moduleTone, type Tone } from "@/lib/tone";
 import { cn } from "@/lib/utils";
@@ -276,6 +277,10 @@ export function QuestBoard() {
             </span>
           </span>
         </Link>
+      )}
+
+      {quest?.review && quest.review.length > 0 && (
+        <ReadingList steps={quest.review} />
       )}
 
       {data.badges.length > 0 && (

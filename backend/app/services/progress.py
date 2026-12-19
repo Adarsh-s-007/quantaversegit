@@ -39,7 +39,7 @@ from app.models.progress import (
     SkillPoint,
     UpNext,
 )
-from app.services import own_modules
+from app.services import learning_path, own_modules
 
 ACTIVITY_WEEKS = 12
 ACTIVITY_CAP = 4
@@ -519,13 +519,16 @@ def build_snapshot(session: Session, user: User, *, award: bool = False) -> Snap
             rows = _module_rows(lessons, attempts, earned, opening)
 
     skills = _skill_points(rows)
+    up_next = _up_next(rows, skills, starting_priors(user.math_level, user.code_level))
+    if up_next is not None:
+        up_next.review = learning_path.reading_list(rows, skills, up_next)
     return Snapshot(
         modules=rows,
         stats=_stats(rows, lessons, attempts, earned),
         mastery=_mastery(rows),
         skills=skills,
         badges=_badge_states(earned),
-        up_next=_up_next(rows, skills, starting_priors(user.math_level, user.code_level)),
+        up_next=up_next,
         fresh_badges=badge_states_for(fresh, earned),
     )
 
